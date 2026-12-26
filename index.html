@@ -26,6 +26,21 @@ td,th{padding:6px 10px;border-bottom:1px solid var(--line);text-align:right}
 td:first-child,th:first-child{text-align:left}
 #load{text-align:center}
 #load p{margin-inline:auto}
+input,button{font:inherit;color:var(--ink)}
+input[type=search]{flex:1;min-width:200px;padding:10px;border:1px solid var(--line);border-radius:4px}
+button{padding:8px 14px;border:1px solid var(--line);border-radius:4px;background:var(--bg);cursor:pointer}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+#list{max-height:260px;overflow:auto;columns:200px;margin-top:12px}
+#list button,#list2 button,#results p button{border:0;background:none;text-decoration:underline;padding:2px 6px;display:inline-block}
+article{border-top:1px solid var(--line);padding:12px 0;overflow-wrap:anywhere}
+article h3{margin:0}
+dl{display:grid;grid-template-columns:minmax(90px,max-content) 1fr;gap:4px 16px;margin:8px 0}
+dt{font-weight:700}dd{margin:0}
+select{font:inherit;color:var(--ink);background:var(--card);padding:8px;border:1px solid var(--line);border-radius:4px;max-width:100%}
+.safety{border:2px solid var(--sat)}
+.safety li{margin-bottom:6px}
+summary{cursor:pointer;font-weight:700}
+a{color:var(--hyb)}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -36,8 +51,46 @@ td:first-child,th:first-child{text-align:left}
 <div id="cloud"></div>
 </header>
 <main>
+<section>
+<h2>Find a strain</h2>
+<p id="xmsg">Loading the SeedFinder sheet…</p>
+<form class="row" id="search"><input type="search" id="q" list="names" placeholder="Strain name, such as White Widow" aria-label="Strain name" autocomplete="off"><button>Search</button></form>
+<datalist id="names"></datalist>
+<div id="results" aria-live="polite"></div>
+<div class="row"><button type="button" id="show">Show all strains</button><button type="button" id="save">Download name list</button></div>
+<p>SeedFinder Excel file: <input type="file" id="xfile" accept=".xlsx"></p>
+<div id="list" hidden></div>
+</section>
+<section class="safety" aria-labelledby="safe-h">
+<h2 id="safe-h">Before you use cannabis</h2>
+<p>This site describes strains. It can’t tell you what is safe or effective for you, so talk with a doctor or pharmacist first.</p>
+<ul>
+<li><strong>Medicines:</strong> THC and CBD can interact with prescriptions, including warfarin, valproate, tacrolimus and sirolimus. Show a pharmacist your full medicine list.</li>
+<li><strong>Pregnancy and breastfeeding:</strong> CDC advises against using cannabis.</li>
+<li><strong>Driving:</strong> Cannabis slows reactions and affects coordination. Don’t drive after using it.</li>
+<li><strong>Mental and heart health:</strong> Cannabis use is linked to anxiety, depression and schizophrenia, and can raise heart rate and blood pressure.</li>
+<li><strong>Dependence:</strong> Some people develop cannabis use disorder.</li>
+<li><strong>Children:</strong> Lock products away, especially edibles. Poison Control: <a href="tel:18002221222">1-800-222-1222</a>. In an emergency, call 911.</li>
+</ul>
+<details><summary>Sources and further reading</summary>
+<ul><li><a href="https://www.cdc.gov/cannabis/health-effects/index.html" target="_blank" rel="noopener">CDC: cannabis health effects</a></li>
+<li><a href="https://www.nccih.nih.gov/health/cannabis-marijuana-and-cannabinoids-what-you-need-to-know" target="_blank" rel="noopener">NCCIH: what the research shows</a></li>
+<li><a href="https://pubmed.ncbi.nlm.nih.gov/38868665/" target="_blank" rel="noopener">Review of cannabinoid drug interactions (2024)</a></li></ul></details>
+</section>
+<section id="finder" hidden>
+<h2>Filter strains</h2>
+<p>From the Kaggle data. Effects are user reports, not medical evidence, and species labels don’t reliably predict chemistry.</p>
+<div class="row">
+<select id="ftype" aria-label="Species"><option value="">Any species</option></select>
+<select id="fflav" aria-label="Flavor"><option value="">Any flavor</option></select>
+<select id="feff" aria-label="Reported effect"><option value="">Any reported effect</option></select>
+<button type="button" id="clear">Clear filters</button>
+</div>
+<p id="fcount" aria-live="polite"></p>
+<div id="list2"></div>
+</section>
 <section id="load">
-<h2 id="msg">Loading the dataset…</h2>
+<h2 id="msg">Loading the Kaggle dataset…</h2>
 <p>You can also choose the CSV from your computer. It stays in your browser.</p>
 <input type="file" id="file" accept=".csv">
 </section>
@@ -51,9 +104,10 @@ td:first-child,th:first-child{text-align:left}
 <section><h2>Average rating by flavor</h2><p>Hover or tap to see the strain count. Small counts make averages less reliable.</p><div class="scroll"><div class="box wide"><canvas id="avg"></canvas></div></div></section>
 </div>
 </main>
-<footer><p>Data: Kaggle cannabis strain dataset. Charts describe the dataset and are not medical advice.</p></footer>
+<footer><p>Data: Kaggle cannabis strain dataset and a SeedFinder spreadsheet. Charts describe the dataset and are not medical advice.</p></footer>
 <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 <script>
 const CSV = 'cannabis_dataset_kaggle.csv';
 const $ = id => document.getElementById(id);
@@ -72,6 +126,91 @@ function quantile(a, q) {
   const i = (a.length-1)*q, l = Math.floor(i);
   return a[l] + (a[Math.ceil(i)] - a[l]) * (i-l);
 }
+
+const XLSX_FILE = 'strainquad_output02.xlsx';
+const norm = s => String(s ?? '').toLowerCase().replace(/[-_\s]+/g, ' ').trim();
+let seed = [], kaggle = [];
+
+function allNames() {
+  const m = new Map();
+  [...seed, ...kaggle].forEach(e => { if (!m.has(norm(e.name))) m.set(norm(e.name), e.name); });
+  return [...m.values()].sort((a,b) => a.localeCompare(b));
+}
+function refreshNames() {
+  const names = allNames();
+  $('names').innerHTML = names.map(n => `<option value="${esc(n)}">`).join('');
+  if (!$('list').hidden) drawList();
+}
+function drawList() {
+  $('list').innerHTML = allNames().map(n => `<button type="button">${esc(n)}</button>`).join('') || 'No data loaded yet.';
+}
+function search(text) {
+  const q = norm(text);
+  if (!q) return;
+  if (!seed.length && !kaggle.length) { $('results').innerHTML = '<p>Load a data file first.</p>'; return; }
+  const hits = [...seed, ...kaggle].filter(e => norm(e.name) === q);
+  if (hits.length) {
+    $('results').innerHTML = hits.map(e => `<article><h3>${esc(e.name)}</h3><p>${e.source}</p><dl>` +
+      e.fields.map(([k,v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('') + '</dl></article>').join('');
+    return;
+  }
+  const near = allNames().filter(n => norm(n).includes(q)).slice(0,12);
+  $('results').innerHTML = `<p>No strain is named “${esc(text.trim())}”. ` +
+    (near.length ? 'Close matches: ' + near.map(n => `<button type="button">${esc(n)}</button>`).join('') : 'Try part of the name.') + '</p>';
+}
+function readSheet(buffer) {
+  const book = XLSX.read(buffer, {type:'array'});
+  const [head = [], ...rows] = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], {header:1, defval:'', raw:false});
+  seed = rows.filter(r => String(r[0]).trim()).map(r => ({
+    name:String(r[0]).trim(), source:'SeedFinder sheet',
+    fields:r.map((v,i) => [head[i] || `Column ${i+1}`, v]).filter(([,v]) => v !== '')}));
+  $('xmsg').textContent = `${seed.length} SeedFinder entries loaded.`;
+  refreshNames();
+}
+const noSheet = () => { $('xmsg').textContent = 'Choose your SeedFinder Excel file below to search it.'; };
+fetch(XLSX_FILE).then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); }).then(readSheet).catch(noSheet);
+$('xfile').onchange = e => e.target.files[0]?.arrayBuffer().then(readSheet).catch(noSheet);
+$('search').onsubmit = e => { e.preventDefault(); search($('q').value); };
+$('show').onclick = () => {
+  $('list').hidden = !$('list').hidden;
+  $('show').textContent = $('list').hidden ? 'Show all strains' : 'Hide strain list';
+  if (!$('list').hidden) drawList();
+};
+$('list').onclick = $('results').onclick = e => {
+  if (e.target.tagName === 'BUTTON') { $('q').value = e.target.textContent; search(e.target.textContent); $('q').scrollIntoView({block:'center'}); }
+};
+$('save').onclick = () => {
+  if (!seed.length) { $('xmsg').textContent = 'Load the SeedFinder file before downloading names.'; return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([seed.map(e => e.name).join('\n') + '\n'], {type:'text/plain'}));
+  a.download = 'strains_name_only.txt';
+  a.click();
+};
+
+const split = s => String(s || '').split(',').map(v => v.trim()).filter(v => v && v !== 'None');
+let pool = [];
+function filterStrains() {
+  const t = $('ftype').value, f = $('fflav').value, e = $('feff').value;
+  if (!t && !f && !e) { $('fcount').textContent = 'Choose a filter to see matching strains.'; $('list2').innerHTML = ''; return; }
+  const found = pool.filter(s => (!t || s.type === t) && (!f || s.flavors.includes(f)) && (!e || s.effects.includes(e)))
+    .sort((a,b) => a.name.localeCompare(b.name));
+  $('fcount').textContent = `${found.length} matching strains` + (found.length > 60 ? ', showing the first 60 alphabetically. Add a filter to narrow them.' : '.');
+  $('list2').innerHTML = found.slice(0,60).map(s => `<button type="button">${esc(s.name)}</button>`).join(' ');
+}
+function setupFilters(rows) {
+  pool = rows.filter(r => r.Strain).map(r => ({name:r.Strain.replace(/-/g,' '), type:(r.Type || '').trim(), flavors:split(r.Flavor), effects:split(r.Effects)}));
+  [['ftype', pool.map(s => s.type)], ['fflav', pool.flatMap(s => s.flavors)], ['feff', pool.flatMap(s => s.effects)]].forEach(([id, values]) => {
+    const first = id === 'ftype' ? 'Any species' : id === 'fflav' ? 'Any flavor' : 'Any reported effect';
+    $(id).innerHTML = `<option value="">${first}</option>` + [...new Set(values)].filter(Boolean).sort().map(v => `<option>${esc(v)}</option>`).join('');
+  });
+  $('finder').hidden = !pool.length;
+  filterStrains();
+}
+['ftype','fflav','feff'].forEach(id => $(id).onchange = filterStrains);
+$('clear').onclick = () => { ['ftype','fflav','feff'].forEach(id => $(id).value = ''); filterStrains(); };
+$('list2').onclick = e => {
+  if (e.target.tagName === 'BUTTON') { $('q').value = e.target.textContent; search(e.target.textContent); $('q').scrollIntoView({block:'center'}); }
+};
 
 function render(rows) {
   if (!rows.length || !['Type','Flavor','Rating'].every(k => k in rows[0])) {
@@ -99,6 +238,10 @@ function render(rows) {
   const color = t => colors[t.toLowerCase()] || '#56685a';
   const all = typeNames.flatMap(t => types[t]);
 
+  kaggle = rows.filter(r => r.Strain).map(r => ({name:r.Strain.replace(/-/g,' '), source:'Kaggle dataset',
+    fields:Object.entries(r).filter(([k,v]) => k !== 'Strain' && v)}));
+  refreshNames();
+  setupFilters(rows);
   $('load').hidden = true;
   $('report').hidden = false;
   const max = flav[names[0]]?.n || 1;
