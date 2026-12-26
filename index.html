@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project Omega: cannabis flavors and ratings</title>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,700&family=Karla:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f3f6f0;--ink:#17301f;--mut:#56685a;--line:#c9d4c6;--card:#fff;--hyb:#3f7d4e;--ind:#6b4a93;--sat:#d08a1e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Karla,sans-serif}
+main,header,footer{max-width:1040px;margin:auto;padding:24px 20px}
+h1,h2,.n{font-family:Fraunces,Georgia,serif;line-height:1.15}
+h1{font-size:clamp(2.2rem,6vw,4rem);margin:24px 0 8px}
+h2{margin:0 0 4px}
+p{max-width:65ch;color:var(--mut);margin:4px 0 16px}
+#cloud{display:flex;flex-wrap:wrap;gap:4px 18px;align-items:baseline;justify-content:center;padding:32px 0;font-family:Fraunces,serif;line-height:1.2}
+.stats{display:flex;flex-wrap:wrap;gap:16px 48px;border-block:1px solid var(--line);padding:16px 0}
+.n{font-size:2rem;display:block}
+section{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:24px;margin-bottom:24px}
+.box{position:relative;height:340px}
+.scroll{overflow-x:auto}
+.wide{min-width:900px;height:380px}
+table{border-collapse:collapse;width:100%;margin-top:16px}
+td,th{padding:6px 10px;border-bottom:1px solid var(--line);text-align:right}
+td:first-child,th:first-child{text-align:left}
+#load{text-align:center}
+#load p{margin-inline:auto}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+<h1>What does cannabis taste like?</h1>
+<p>Project Omega explores flavors, species and ratings in a Kaggle strain dataset.</p>
+<div id="cloud"></div>
+</header>
+<main>
+<section id="load">
+<h2 id="msg">Loading the dataset…</h2>
+<p>You can also choose the CSV from your computer. It stays in your browser.</p>
+<input type="file" id="file" accept=".csv">
+</section>
+<div id="report" hidden>
+<div class="stats" id="stats"></div><br>
+<section><h2>Strains by species</h2><p id="t1"></p><div class="box"><canvas id="types"></canvas></div></section>
+<section><h2>Ratings</h2><p>How strain ratings are spread, with a summary for each species.</p><div class="box"><canvas id="ratings"></canvas></div><div class="scroll" id="describe"></div></section>
+<section><h2>Top 10 flavors</h2><p id="t2"></p><div class="box"><canvas id="top"></canvas></div></section>
+<section><h2>Flavor mix by species</h2><p>Each flavor’s share of that species’ top-10 flavor mentions.</p><div class="box"><canvas id="mix"></canvas></div></section>
+<section><h2>Every flavor</h2><p>Number of strains mentioning each one.</p><div class="scroll"><div class="box wide"><canvas id="all"></canvas></div></div></section>
+<section><h2>Average rating by flavor</h2><p>Hover or tap to see the strain count. Small counts make averages less reliable.</p><div class="scroll"><div class="box wide"><canvas id="avg"></canvas></div></div></section>
+</div>
+</main>
+<footer><p>Data: Kaggle cannabis strain dataset. Charts describe the dataset and are not medical advice.</p></footer>
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+const CSV = 'cannabis_dataset_kaggle.csv';
+const $ = id => document.getElementById(id);
+const colors = {hybrid:'#3f7d4e', indica:'#6b4a93', sativa:'#d08a1e'};
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const charts = {};
+function chart(id, labels, datasets, extra = {}) {
+  if (charts[id]) charts[id].destroy();
+  charts[id] = new Chart($(id), {type:'bar', data:{labels, datasets}, options:{
+    maintainAspectRatio:false,
+    plugins:{legend:{display:datasets.length > 1}, ...extra.plugins},
+    scales:{x:{ticks:{autoSkip:false}}, y:{beginAtZero:true, ...extra.y}}}});
+}
+const mean = a => a.reduce((s,v) => s+v, 0) / a.length;
+function quantile(a, q) {
+  const i = (a.length-1)*q, l = Math.floor(i);
+  return a[l] + (a[Math.ceil(i)] - a[l]) * (i-l);
+}
+
+function render(rows) {
+  if (!rows.length || !['Type','Flavor','Rating'].every(k => k in rows[0])) {
+    $('msg').textContent = 'That file needs Type, Flavor and Rating columns';
+    return;
+  }
+  const types = {}, flav = {};
+  rows.forEach(r => {
+    const t = (r.Type || '').trim();
+    const rating = parseFloat(r.Rating);
+    if (t) {
+      types[t] ??= [];
+      if (!isNaN(rating)) types[t].push(rating);
+    }
+    (r.Flavor || '').split(',').map(s => s.trim()).filter(Boolean).forEach(f => {
+      flav[f] ??= {n:0, ratings:[], by:{}};
+      flav[f].n++;
+      if (!isNaN(rating)) flav[f].ratings.push(rating);
+      if (t) flav[f].by[t] = (flav[f].by[t] || 0) + 1;
+    });
+  });
+  const names = Object.keys(flav).sort((a,b) => flav[b].n - flav[a].n);
+  const top = names.slice(0,10), typeNames = Object.keys(types).sort();
+  const typeCount = t => rows.filter(r => (r.Type || '').trim() === t).length;
+  const color = t => colors[t.toLowerCase()] || '#56685a';
+  const all = typeNames.flatMap(t => types[t]);
+
+  $('load').hidden = true;
+  $('report').hidden = false;
+  const max = flav[names[0]]?.n || 1;
+  $('cloud').innerHTML = [...names].sort().map(f => {
+    const w = Math.sqrt(flav[f].n / max);
+    return `<span style="font-size:${(.8+w*2.6).toFixed(2)}rem;color:${[colors.hybrid,colors.indica,colors.sativa][names.indexOf(f)%3]}" title="${flav[f].n} strains">${esc(f)}</span>`;
+  }).join('');
+  $('stats').innerHTML = [[rows.length,'strains'],[names.length,'flavors'],[all.length ? mean(all).toFixed(2) : 'n/a','average rating']]
+    .map(([v,l]) => `<div><span class="n">${v.toLocaleString()}</span>${l}</div>`).join('');
+
+  $('t1').textContent = typeNames.map(t => `${t}: ${typeCount(t)}`).join(', ');
+  chart('types', typeNames, [{data:typeNames.map(typeCount), backgroundColor:typeNames.map(color)}]);
+
+  const bins = Array(20).fill(0);
+  all.forEach(v => bins[Math.max(0, Math.min(19, Math.floor(v*4)))]++);
+  chart('ratings', bins.map((_,i) => `${(i/4).toFixed(2)}–${((i+1)/4).toFixed(2)}`), [{data:bins, backgroundColor:colors.hybrid}]);
+  $('describe').innerHTML = '<table><tr><th>Species</th><th>Count</th><th>Mean</th><th>Std</th><th>Min</th><th>25%</th><th>Median</th><th>75%</th><th>Max</th></tr>' +
+    typeNames.map(t => {
+      const a = [...types[t]].sort((x,y) => x-y);
+      if (!a.length) return '';
+      const m = mean(a), sd = a.length > 1 ? Math.sqrt(a.reduce((s,v) => s+(v-m)**2, 0)/(a.length-1)) : 0;
+      return `<tr><td>${esc(t)}</td><td>${a.length}</td>` + [m,sd,a[0],quantile(a,.25),quantile(a,.5),quantile(a,.75),a.at(-1)].map(v => `<td>${v.toFixed(2)}</td>`).join('') + '</tr>';
+    }).join('') + '</table>';
+
+  $('t2').textContent = `${top[0]} appears most often, followed by ${top.slice(1,3).join(' and ')}.`;
+  chart('top', top, [{data:top.map(f => flav[f].n), backgroundColor:colors.hybrid}]);
+  const totals = Object.fromEntries(typeNames.map(t => [t, top.reduce((s,f) => s+(flav[f].by[t] || 0), 0)]));
+  chart('mix', top, typeNames.map(t => ({label:t, backgroundColor:color(t),
+    data:top.map(f => +(100*(flav[f].by[t] || 0)/(totals[t] || 1)).toFixed(1))})),
+    {y:{ticks:{callback:v => v+'%'}}});
+  chart('all', names, [{data:names.map(f => flav[f].n), backgroundColor:colors.indica}]);
+  const rated = names.filter(f => flav[f].ratings.length).sort((a,b) => mean(flav[b].ratings) - mean(flav[a].ratings));
+  chart('avg', rated, [{data:rated.map(f => +mean(flav[f].ratings).toFixed(3)), backgroundColor:colors.sativa}],
+    {plugins:{tooltip:{callbacks:{afterLabel:c => `${flav[c.label].n} strains`}}}, y:{max:5}});
+}
+
+function load(source, extra) {
+  Papa.parse(source, {header:true, skipEmptyLines:true, ...extra,
+    complete:r => render(r.data),
+    error:() => { $('msg').textContent = 'Choose your CSV to see the charts'; }});
+}
+load(CSV, {download:true});
+$('file').onchange = e => e.target.files[0] && load(e.target.files[0]);
+</script>
+</body>
+</html>
