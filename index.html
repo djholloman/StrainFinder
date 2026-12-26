@@ -31,11 +31,16 @@ input[type=search]{flex:1;min-width:200px;padding:10px;border:1px solid var(--li
 button{padding:8px 14px;border:1px solid var(--line);border-radius:4px;background:var(--bg);cursor:pointer}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
 #list{max-height:260px;overflow:auto;columns:200px;margin-top:12px}
-#list button,#results p button{border:0;background:none;text-decoration:underline;padding:2px 6px;display:inline-block}
+#list button,#list2 button,#results p button{border:0;background:none;text-decoration:underline;padding:2px 6px;display:inline-block}
 article{border-top:1px solid var(--line);padding:12px 0;overflow-wrap:anywhere}
 article h3{margin:0}
 dl{display:grid;grid-template-columns:minmax(90px,max-content) 1fr;gap:4px 16px;margin:8px 0}
 dt{font-weight:700}dd{margin:0}
+select{font:inherit;color:var(--ink);background:var(--card);padding:8px;border:1px solid var(--line);border-radius:4px;max-width:100%}
+.safety{border:2px solid var(--sat)}
+.safety li{margin-bottom:6px}
+summary{cursor:pointer;font-weight:700}
+a{color:var(--hyb)}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -55,6 +60,34 @@ dt{font-weight:700}dd{margin:0}
 <div class="row"><button type="button" id="show">Show all strains</button><button type="button" id="save">Download name list</button></div>
 <p>SeedFinder Excel file: <input type="file" id="xfile" accept=".xlsx"></p>
 <div id="list" hidden></div>
+</section>
+<section class="safety" aria-labelledby="safe-h">
+<h2 id="safe-h">Before you use cannabis</h2>
+<p>This site describes strains. It can’t tell you what is safe or effective for you, so talk with a doctor or pharmacist first.</p>
+<ul>
+<li><strong>Medicines:</strong> THC and CBD can interact with prescriptions, including warfarin, valproate, tacrolimus and sirolimus. Show a pharmacist your full medicine list.</li>
+<li><strong>Pregnancy and breastfeeding:</strong> CDC advises against using cannabis.</li>
+<li><strong>Driving:</strong> Cannabis slows reactions and affects coordination. Don’t drive after using it.</li>
+<li><strong>Mental and heart health:</strong> Cannabis use is linked to anxiety, depression and schizophrenia, and can raise heart rate and blood pressure.</li>
+<li><strong>Dependence:</strong> Some people develop cannabis use disorder.</li>
+<li><strong>Children:</strong> Lock products away, especially edibles. Poison Control: <a href="tel:18002221222">1-800-222-1222</a>. In an emergency, call 911.</li>
+</ul>
+<details><summary>Sources and further reading</summary>
+<ul><li><a href="https://www.cdc.gov/cannabis/health-effects/index.html" target="_blank" rel="noopener">CDC: cannabis health effects</a></li>
+<li><a href="https://www.nccih.nih.gov/health/cannabis-marijuana-and-cannabinoids-what-you-need-to-know" target="_blank" rel="noopener">NCCIH: what the research shows</a></li>
+<li><a href="https://pubmed.ncbi.nlm.nih.gov/38868665/" target="_blank" rel="noopener">Review of cannabinoid drug interactions (2024)</a></li></ul></details>
+</section>
+<section id="finder" hidden>
+<h2>Filter strains</h2>
+<p>From the Kaggle data. Effects are user reports, not medical evidence, and species labels don’t reliably predict chemistry.</p>
+<div class="row">
+<select id="ftype" aria-label="Species"><option value="">Any species</option></select>
+<select id="fflav" aria-label="Flavor"><option value="">Any flavor</option></select>
+<select id="feff" aria-label="Reported effect"><option value="">Any reported effect</option></select>
+<button type="button" id="clear">Clear filters</button>
+</div>
+<p id="fcount" aria-live="polite"></p>
+<div id="list2"></div>
 </section>
 <section id="load">
 <h2 id="msg">Loading the Kaggle dataset…</h2>
@@ -154,6 +187,31 @@ $('save').onclick = () => {
   a.click();
 };
 
+const split = s => String(s || '').split(',').map(v => v.trim()).filter(v => v && v !== 'None');
+let pool = [];
+function filterStrains() {
+  const t = $('ftype').value, f = $('fflav').value, e = $('feff').value;
+  if (!t && !f && !e) { $('fcount').textContent = 'Choose a filter to see matching strains.'; $('list2').innerHTML = ''; return; }
+  const found = pool.filter(s => (!t || s.type === t) && (!f || s.flavors.includes(f)) && (!e || s.effects.includes(e)))
+    .sort((a,b) => a.name.localeCompare(b.name));
+  $('fcount').textContent = `${found.length} matching strains` + (found.length > 60 ? ', showing the first 60 alphabetically. Add a filter to narrow them.' : '.');
+  $('list2').innerHTML = found.slice(0,60).map(s => `<button type="button">${esc(s.name)}</button>`).join(' ');
+}
+function setupFilters(rows) {
+  pool = rows.filter(r => r.Strain).map(r => ({name:r.Strain.replace(/-/g,' '), type:(r.Type || '').trim(), flavors:split(r.Flavor), effects:split(r.Effects)}));
+  [['ftype', pool.map(s => s.type)], ['fflav', pool.flatMap(s => s.flavors)], ['feff', pool.flatMap(s => s.effects)]].forEach(([id, values]) => {
+    const first = id === 'ftype' ? 'Any species' : id === 'fflav' ? 'Any flavor' : 'Any reported effect';
+    $(id).innerHTML = `<option value="">${first}</option>` + [...new Set(values)].filter(Boolean).sort().map(v => `<option>${esc(v)}</option>`).join('');
+  });
+  $('finder').hidden = !pool.length;
+  filterStrains();
+}
+['ftype','fflav','feff'].forEach(id => $(id).onchange = filterStrains);
+$('clear').onclick = () => { ['ftype','fflav','feff'].forEach(id => $(id).value = ''); filterStrains(); };
+$('list2').onclick = e => {
+  if (e.target.tagName === 'BUTTON') { $('q').value = e.target.textContent; search(e.target.textContent); $('q').scrollIntoView({block:'center'}); }
+};
+
 function render(rows) {
   if (!rows.length || !['Type','Flavor','Rating'].every(k => k in rows[0])) {
     $('msg').textContent = 'That file needs Type, Flavor and Rating columns';
@@ -183,6 +241,7 @@ function render(rows) {
   kaggle = rows.filter(r => r.Strain).map(r => ({name:r.Strain.replace(/-/g,' '), source:'Kaggle dataset',
     fields:Object.entries(r).filter(([k,v]) => k !== 'Strain' && v)}));
   refreshNames();
+  setupFilters(rows);
   $('load').hidden = true;
   $('report').hidden = false;
   const max = flav[names[0]]?.n || 1;
