@@ -9,11 +9,23 @@ import argparse, ast, json, re
 from collections import defaultdict
 from pathlib import Path
 import pandas as pd
-from cannlytics.constants import normalize_analyte_key
+from cannlytics.constants import normalize_analyte_key, terpenes
 from cannlytics.stats import calc_chemotype
 
 MIN_SAMPLES = 5
 REPO = "cannlytics/cannabis_results"
+# OR and RI files have no strain names; WA's names often contradict the product.
+ALL_STATES = "ca co ct fl hi ma md mi nv ny ut".split()
+TERPENES = {normalize_analyte_key(t) for t in terpenes}
+seen = set()
+
+def batches(path):
+    """Yield rows in batches so very large CSV files fit in memory."""
+    if str(path).endswith(".csv"):
+        for chunk in pd.read_csv(path, chunksize=5000, low_memory=False):
+            yield chunk.to_dict("records")
+    else:
+        yield read(path).to_dict("records")
 
 def norm(name):
     return re.sub(r"[-_\s]+", " ", str(name).lower()).strip()
@@ -83,25 +95,40 @@ def summary(values):
 def add(data, wanted, rows):
     for row in rows:
         kind = row.get("product_type")
-        if isinstance(kind, str) and "flower" not in kind.lower():
+        if isinstance(kind, str) and (not re.search("flower|bud", kind, re.I)
+                                      or re.search("roll|shake|trim|non-inhal|hemp", kind, re.I)):
             continue
         # Fall back to an exact product-name match when the strain field is blank.
         key = next((norm(v) for v in (row.get("strain_name"), row.get("product_name"))
                     if isinstance(v, str) and norm(v) in wanted), None)
         if key is None:
             continue
+        uid = next((row[c] for c in ("results_hash", "sample_id")
+                    if isinstance(row.get(c), str) and row[c]), None)
+        if uid:
+            if (key, uid) in seen:
+                continue
+            seen.add((key, uid))
         e = data[key]
         e["n"] += 1
         for field in ("thc", "cbd"):
             x = number(row.get(f"total_{field}"), 45)
             if x is not None:
                 e[field].append(x)
+        found = {}
         for r in as_list(row.get("results")):
-            if isinstance(r, dict) and r.get("analysis") == "terpenes":
-                x = number(r.get("value"), 10)
-                label = r.get("key") or r.get("name")
-                if x and label:
-                    e["terps"][normalize_analyte_key(label)].append(x)
+            label = isinstance(r, dict) and (r.get("key") or r.get("name"))
+            if label:
+                t = normalize_analyte_key(str(label))
+                if t in TERPENES:
+                    found[t] = number(r.get("value"), 5)
+        for column, value in row.items():  # some states use one column per terpene
+            t = normalize_analyte_key(str(column))
+            if t in TERPENES and not found.get(t):
+                found[t] = number(value, 5)
+        for t, x in found.items():
+            if x:
+                e["terps"][t].append(x)
 
 def finish(data):
     out = {}
@@ -128,10 +155,14 @@ def main():
     args = ap.parse_args()
     if not (args.states or args.files or args.coa_dir):
         ap.error("give --states, --files or --coa-dir")
+    if args.states == ["all"]:
+        args.states = ALL_STATES
     wanted = wanted_names()
     data = defaultdict(lambda: {"n": 0, "thc": [], "cbd": [], "terps": defaultdict(list)})
     for path in [*args.files, *download(args.states)]:
-        add(data, wanted, read(path).to_dict("records"))
+        print(f"Reading {Path(path).name}", flush=True)
+        for rows in batches(path):
+            add(data, wanted, rows)
     if args.coa_dir:
         add(data, wanted, coa_rows(args.coa_dir))
     out = finish(data)
