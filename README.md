@@ -14,5 +14,5 @@ Your own COA PDFs: `python build_lab.py --states co --coa-dir coas`
 Each run replaces lab.json, so include every source in one command.
 
 ## Credits
-`vendor/cannlytics` is Cannlytics (MIT, see its LICENSE). Lab data: Cannlytics, CC BY 4.0.
+`cannlytics-1.0.5-py3-none-any.whl` is Cannlytics (MIT, license inside the file). Lab data: Cannlytics, CC BY 4.0.
 SeedFinder growing details: CC BY-NC-SA 3.0 (non-commercial).

@@ -1,3 +1,3 @@
-./vendor/cannlytics[coa]
+./cannlytics-1.0.5-py3-none-any.whl[coa]
 huggingface_hub
 openpyxl
