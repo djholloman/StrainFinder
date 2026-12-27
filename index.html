@@ -99,7 +99,8 @@ a{color:var(--hyb)}
 </section>
 <div id="report" hidden>
 <div class="stats" id="stats"></div><br>
-<section><h2>Strains by species</h2><p id="t1"></p><div class="box"><canvas id="types"></canvas></div></section>
+<section><h2>Strains by species</h2><p id="t1">Waiting for the SeedFinder sheet…</p><div class="box"><canvas id="types"></canvas></div></section>
+<p><strong>The charts below use the Kaggle dataset only.</strong> The SeedFinder sheet has no flavors or ratings.</p>
 <section><h2>Ratings</h2><p>How strain ratings are spread, with a summary for each species.</p><div class="box"><canvas id="ratings"></canvas></div><div class="scroll" id="describe"></div></section>
 <section><h2>Top 10 flavors</h2><p id="t2"></p><div class="box"><canvas id="top"></canvas></div></section>
 <section><h2>Flavor mix by species</h2><p>Each flavor’s share of that species’ top-10 flavor mentions.</p><div class="box"><canvas id="mix"></canvas></div></section>
@@ -214,6 +215,16 @@ function search(text) {
   $('results').innerHTML = `<p>No strain is named “${esc(text.trim())}”. ` +
     (near.length ? 'Close matches: ' + near.map(n => `<button type="button">${esc(n)}</button>`).join('') : 'Try part of the name.') + '</p>';
 }
+// Genetic lineage for every unique SeedFinder name.
+function speciesChart() {
+  if (!seed.length) return;
+  const byName = new Map(seed.map(e => [e.name, Object.fromEntries(e.fields)['Genetic Lineage'] || 'unknown']));
+  const counts = {};
+  byName.forEach(v => counts[v] = (counts[v] || 0) + 1);
+  const labels = Object.keys(counts).sort((a,b) => counts[b] - counts[a]);
+  $('t1').textContent = `Genetic lineage of ${byName.size.toLocaleString()} SeedFinder strains. ` + labels.map(l => `${l}: ${counts[l].toLocaleString()}`).join(', ') + '.';
+  chart('types', labels, [{data:labels.map(l => counts[l]), backgroundColor:'#3f7d4e'}]);
+}
 function readSheet(buffer) {
   const book = XLSX.read(buffer, {type:'array'});
   const [head = [], ...rows] = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], {header:1, defval:'', raw:false});
@@ -222,6 +233,7 @@ function readSheet(buffer) {
     fields:r.map((v,i) => [head[i] || `Column ${i+1}`, v]).filter(([,v]) => v !== '')}));
   $('xmsg').textContent = `${seed.length} SeedFinder entries loaded.`;
   refreshNames();
+  speciesChart();
 }
 const noSheet = () => { $('xmsg').textContent = 'Choose your SeedFinder Excel file below to search it.'; };
 fetch(XLSX_FILE).then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); }).then(readSheet).catch(noSheet);
@@ -292,7 +304,6 @@ function render(rows) {
   });
   const names = Object.keys(flav).sort((a,b) => flav[b].n - flav[a].n);
   const top = names.slice(0,10), typeNames = Object.keys(types).sort();
-  const typeCount = t => rows.filter(r => (r.Type || '').trim() === t).length;
   const color = t => colors[t.toLowerCase()] || '#56685a';
   const all = typeNames.flatMap(t => types[t]);
 
@@ -310,8 +321,7 @@ function render(rows) {
   $('stats').innerHTML = [[rows.length,'strains'],[names.length,'flavors'],[all.length ? mean(all).toFixed(2) : 'n/a','average rating']]
     .map(([v,l]) => `<div><span class="n">${v.toLocaleString()}</span>${l}</div>`).join('');
 
-  $('t1').textContent = typeNames.map(t => `${t}: ${typeCount(t)}`).join(', ');
-  chart('types', typeNames, [{data:typeNames.map(typeCount), backgroundColor:typeNames.map(color)}]);
+  speciesChart();
 
   const bins = Array(20).fill(0);
   all.forEach(v => bins[Math.max(0, Math.min(19, Math.floor(v*4)))]++);
