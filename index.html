@@ -85,6 +85,8 @@ a{color:var(--hyb)}
 <select id="ftype" aria-label="Species"><option value="">Any species</option></select>
 <select id="fflav" aria-label="Flavor"><option value="">Any flavor</option></select>
 <select id="feff" aria-label="Reported effect"><option value="">Any reported effect</option></select>
+<select id="fchem" aria-label="Lab THC to CBD type" hidden><option value="">Any lab THC:CBD type</option></select>
+<select id="fterp" aria-label="Top lab terpene" hidden><option value="">Any top lab terpene</option></select>
 <button type="button" id="clear">Clear filters</button>
 </div>
 <p id="fcount" aria-live="polite"></p>
@@ -105,7 +107,7 @@ a{color:var(--hyb)}
 <section><h2>Average rating by flavor</h2><p>Hover or tap to see the strain count. Small counts make averages less reliable.</p><div class="scroll"><div class="box wide"><canvas id="avg"></canvas></div></div></section>
 </div>
 </main>
-<footer><p>Data: Kaggle cannabis strain dataset and a SeedFinder spreadsheet. Charts describe the dataset and are not medical advice.</p></footer>
+<footer><p>Data: Kaggle cannabis strain dataset, a SeedFinder spreadsheet and Cannlytics lab results. Version 1.3.0. Charts describe the dataset and are not medical advice.</p></footer>
 <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
@@ -146,7 +148,15 @@ function drawList() {
   $('list').innerHTML = allNames().map(n => `<button type="button">${esc(n)}</button>`).join('') || 'No data loaded yet.';
 }
 let lab = null;
-fetch('lab.json').then(r => r.ok ? r.json() : null).then(d => { lab = d; }).catch(() => {});
+const chem = {'Type I':'THC-dominant', 'Type II':'Mixed THC and CBD', 'Type III':'CBD-dominant'};
+fetch('lab.json').then(r => r.ok ? r.json() : null).then(d => {
+  if (!d) return;
+  lab = d;
+  const fill = (id, pairs) => { $(id).innerHTML += pairs.map(([v,l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join(''); $(id).hidden = false; };
+  fill('fchem', Object.entries(chem));
+  fill('fterp', [...new Set(Object.values(d).map(x => x.terps[0]?.[0]).filter(Boolean))].sort().map(t => [t,t]));
+  if ($('q').value) search($('q').value);
+}).catch(() => {});
 const sfId = s => String(s).trim().replace(/\s+/g,'_');
 
 function labHtml(q) {
@@ -154,7 +164,7 @@ function labHtml(q) {
   const d = lab[q];
   if (!d) return '<p>Not available: fewer than 5 matching flower samples.</p>';
   const range = (label, v) => `<dt>${label}</dt><dd>` + (v ? `${v.r[1]}% median (middle 80%: ${v.r[0]}–${v.r[2]}%), ${v.n} samples` : 'Not available') + '</dd>';
-  return `<dl>${range('THC', d.thc)}${range('CBD', d.cbd)}<dt>Top terpenes</dt><dd>` +
+  return `<dl>${d.type ? `<dt>THC:CBD type</dt><dd>${chem[d.type]} (from median values)</dd>` : ''}${range('THC', d.thc)}${range('CBD', d.cbd)}<dt>Top terpenes</dt><dd>` +
     (d.terps.map(([n,v,c]) => `${esc(n)} ${v}% (${c} samples)`).join(', ') || 'Not available') +
     '</dd></dl><p>From <a href="https://huggingface.co/datasets/cannlytics/cannabis_results" target="_blank" rel="noopener">Cannlytics</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>), summarized. Samples sharing a name may differ genetically, and these may not match what you buy.</p>';
 }
@@ -237,9 +247,10 @@ $('save').onclick = () => {
 const split = s => String(s || '').split(',').map(v => v.trim()).filter(v => v && v !== 'None');
 let pool = [];
 function filterStrains() {
-  const t = $('ftype').value, f = $('fflav').value, e = $('feff').value;
-  if (!t && !f && !e) { $('fcount').textContent = 'Choose a filter to see matching strains.'; $('list2').innerHTML = ''; return; }
-  const found = pool.filter(s => (!t || s.type === t) && (!f || s.flavors.includes(f)) && (!e || s.effects.includes(e)))
+  const t = $('ftype').value, f = $('fflav').value, e = $('feff').value, c = $('fchem').value, p = $('fterp').value;
+  if (!t && !f && !e && !c && !p) { $('fcount').textContent = 'Choose a filter to see matching strains.'; $('list2').innerHTML = ''; return; }
+  const found = pool.filter(s => (!t || s.type === t) && (!f || s.flavors.includes(f)) && (!e || s.effects.includes(e)) &&
+    (!c || lab?.[norm(s.name)]?.type === c) && (!p || lab?.[norm(s.name)]?.terps[0]?.[0] === p))
     .sort((a,b) => a.name.localeCompare(b.name));
   $('fcount').textContent = `${found.length} matching strains` + (found.length > 60 ? ', showing the first 60 alphabetically. Add a filter to narrow them.' : '.');
   $('list2').innerHTML = found.slice(0,60).map(s => `<button type="button">${esc(s.name)}</button>`).join(' ');
@@ -253,8 +264,8 @@ function setupFilters(rows) {
   $('finder').hidden = !pool.length;
   filterStrains();
 }
-['ftype','fflav','feff'].forEach(id => $(id).onchange = filterStrains);
-$('clear').onclick = () => { ['ftype','fflav','feff'].forEach(id => $(id).value = ''); filterStrains(); };
+['ftype','fflav','feff','fchem','fterp'].forEach(id => $(id).onchange = filterStrains);
+$('clear').onclick = () => { ['ftype','fflav','feff','fchem','fterp'].forEach(id => $(id).value = ''); filterStrains(); };
 $('list2').onclick = e => {
   if (e.target.tagName === 'BUTTON') { $('q').value = e.target.textContent; search(e.target.textContent); $('q').scrollIntoView({block:'center'}); }
 };
